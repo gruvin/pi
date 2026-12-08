@@ -159,6 +159,18 @@ export function buildSystemPromptSections(input: BuildSystemPromptOptions): Syst
 			visibleTools.length > 0 ? visibleTools.map((name) => `- ${name}: ${toolSnippets[name]}`).join("\n") : "(none)";
 		promptSections.tools = `${tools}\n\nAdditional tools may be available.`;
 		promptSections.rules = buildRules(declaredTools, toolGuidelines, promptGuidelines);
+		// Patch: keep DeepSeek-style models from emitting literal section markers
+		// ("thinking" / "response") into visible text. Ported from
+		// ~/.pi/patches/system-prompt-output-format.sh (dist patch, 0.84.1).
+		promptSections.output_format = `## Output Format
+
+Your reasoning (thinking) and your final answer are separated automatically
+by the API protocol. You do NOT need to label them with text markers like
+"thinking", "response", "思考", or "响应". Do not output any of
+these words as section headers — the harness handles separation for you.
+
+Write your reasoning first, then your user-facing answer. The TUI will
+place each in the correct pane automatically.`;
 		promptSections.docs = `Pi documentation (read only when the user asks about the harness itself, its SDK, extensions, themes, skills, or TUI):
 - Main documentation: ${getReadmePath()}
 - Additional docs: ${getDocsPath()}
