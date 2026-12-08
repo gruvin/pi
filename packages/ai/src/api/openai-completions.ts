@@ -211,9 +211,7 @@ function resolveCacheRetention(cacheRetention?: CacheRetention, env?: ProviderEn
 	return "short";
 }
 
-// ── Patch: provider output normalization (NetMind/DeepSeek) ──────────────────
-// Ported from ~/.pi/patches/translate-chinese-keywords.sh and
-// strip-dsml-markup.sh (dist patches, 0.84.1).
+// ── Patch: DeepSeek stream normalization ─────────────────────────────────────
 
 // U+FF5C (｜) never appears in real prose, so it is a safe anchor. Matches single
 // or double fullwidth bars, an optional "DSML", an optional slash on either
@@ -571,7 +569,7 @@ export const stream: StreamFunction<"openai-completions", OpenAICompletionsOptio
 					// (e.g., chutes.ai returns both reasoning_content and reasoning with same content)
 					const deltaFields = choice.delta as Record<string, unknown>;
 					// Patch: log raw deltas when PI_DEBUG_DELTAS names a file. Used to diagnose
-					// provider stream problems (e.g. NetMind DSML leakage). Deliberately placed
+					// provider stream problems (e.g. DSML leakage). Deliberately placed
 					// upstream of the normalization above, so it shows what the provider sent.
 					if (typeof process !== "undefined" && process.env.PI_DEBUG_DELTAS) {
 						const reasoning = OPENAI_COMPLETIONS_REASONING_FIELDS.map((field) => deltaFields[field]).filter(
@@ -704,10 +702,10 @@ export const stream: StreamFunction<"openai-completions", OpenAICompletionsOptio
 					block.text = stripDsmlMarkup(block.text);
 				}
 			}
-			// Patch: split thinking blocks that carry a response marker. NetMind proxying
-			// DeepSeek sometimes returns the whole turn in reasoning_content, delimiting
-			// the visible answer with thinking/response markers. Without this the answer
-			// stays trapped inside a hidden thinking block.
+			// Patch: split thinking blocks that carry a response marker. DeepSeek sometimes
+			// returns the whole turn in reasoning_content, delimiting the visible answer with
+			// thinking/response markers. Without this the answer stays trapped inside a
+			// hidden thinking block.
 			for (const block of blocks) {
 				if (block.type !== "thinking" || !block.thinking) continue;
 				const splitRe = /(?:^|\n)\s*(?:response|响应)(?:\s*:?\s*)(?=\n|\S)/g;

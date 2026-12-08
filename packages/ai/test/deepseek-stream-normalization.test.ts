@@ -3,12 +3,11 @@ import { stream as streamOpenAICompletions } from "../src/api/openai-completions
 import type { AssistantMessage, Model, TranscriptContext } from "../src/types.ts";
 import { normalizeContext } from "../src/utils/transcript.ts";
 
-// Provider quirks on the openai-completions path when NetMind proxies DeepSeek:
+// DeepSeek quirks on the openai-completions path:
 //  1. DSML tool-call markup leaks into reasoning_content.
 //  2. finish_reason says "tool_calls" even when the "call" was only that markup.
 //  3. The visible answer arrives inside reasoning_content behind a section marker.
 //  4. Those markers are sometimes Chinese and glued to the following text.
-// Ported from ~/.pi/patches/{strip-dsml-markup,translate-chinese-keywords}.sh.
 
 const FW_BAR = "\uFF5C";
 const DSML_GLUED = `${FW_BAR}${FW_BAR}DSML${FW_BAR}${FW_BAR}tool_calls>`;
@@ -97,10 +96,10 @@ describe("DeepSeek stream normalization", () => {
 		expect(thinking).toContain("Answer body.");
 	});
 
-	// A delta split that falls between the DSML bars and the tag name used to leave an
-	// orphan "<｜DSML" fragment: per-delta stripping consumed the closing half, and the
-	// block-level pass could not match the leftover either. splitDsmlTail() now holds
-	// an unclosed opener back until the delta that completes it arrives.
+	// A delta split that falls between the DSML bars and the tag name would leave an
+	// orphan "<｜DSML" fragment: per-delta stripping consumes the closing half alone,
+	// and the block-level pass cannot match the leftover either. splitDsmlTail()
+	// holds an unclosed opener back until the delta that completes it arrives.
 	it("never orphans a fragment when the tag is split at any offset", async () => {
 		const whole = `Still working. ${DSML_BLOCK}Now done.`;
 		for (let index = 1; index < whole.length; index++) {
