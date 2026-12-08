@@ -163,8 +163,11 @@ export class ToolExecutionComponent extends Container {
 		return new Text(text, 0, 0);
 	}
 
-	private createResultRegion(component: Component): MouseRegion {
-		return new MouseRegion(component, (event) => {
+	private createResultRegion(component: Component | undefined): MouseRegion {
+		// Patch: a renderer may legitimately return undefined. MouseRegion.render() does
+		// this.child.render(width), so wrapping undefined crashes the whole Box at render
+		// time -- outside the caller's try/catch (upstream issue #7697).
+		return new MouseRegion(component ?? new Container(), (event) => {
 			if (!this.result || event.type !== "click" || event.button !== "left") return undefined;
 			this.setExpanded(!this.expanded);
 			return { handled: true };
@@ -304,8 +307,10 @@ export class ToolExecutionComponent extends Container {
 				try {
 					const component = callRenderer(this.args, theme, this.getRenderContext(this.callRendererComponent));
 					this.callRendererComponent = component;
-					renderContainer.addChild(this.createResultRegion(component));
-					hasContent = true;
+					if (component) {
+						renderContainer.addChild(this.createResultRegion(component));
+						hasContent = true;
+					}
 				} catch {
 					this.callRendererComponent = undefined;
 					renderContainer.addChild(this.createResultRegion(this.createCallFallback()));
@@ -330,8 +335,10 @@ export class ToolExecutionComponent extends Container {
 							this.getRenderContext(this.resultRendererComponent),
 						);
 						this.resultRendererComponent = component;
-						renderContainer.addChild(this.createResultRegion(component));
-						hasContent = true;
+						if (component) {
+							renderContainer.addChild(this.createResultRegion(component));
+							hasContent = true;
+						}
 					} catch {
 						this.resultRendererComponent = undefined;
 						const component = this.createResultFallback();
