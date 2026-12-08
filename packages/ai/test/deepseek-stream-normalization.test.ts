@@ -97,23 +97,34 @@ describe("DeepSeek stream normalization", () => {
 		expect(thinking).toContain("Answer body.");
 	});
 
-	// Known limitation inherited from the 0.84.1 dist patch: per-delta stripping can only
-	// match a tag whose own slice contains both the bars and the closing bracket. When a
-	// delta split falls between the bars and "DSML", the tail is stripped on its own and
-	// orphans "<｜DSML" in the accumulated block, which the block-level pass cannot match
-	// either. Cosmetic only (a stray fragment in the thinking pane); the turn completes and
-	// the visible answer is unaffected. Fixing it needs a stateful tail hold-back across
-	// deltas, deliberately not attempted during the source port.
-	it("documents that a mid-marker delta split leaves an orphan fragment", async () => {
-		const message = await run(
-			chunk({ reasoning_content: DSML_BLOCK.slice(0, 6) }),
-			chunk({ reasoning_content: DSML_BLOCK.slice(6) }),
-			chunk({ reasoning_content: "Answer body." }),
-			chunk({}, "stop"),
-		);
-		expect(message.stopReason).toBe("stop");
-		expect(thinkingOf(message)).toContain("Answer body.");
-		expect(thinkingOf(message)).toContain("<｜DSML");
+	// A delta split that falls between the DSML bars and the tag name used to leave an
+	// orphan "<｜DSML" fragment: per-delta stripping consumed the closing half, and the
+	// block-level pass could not match the leftover either. splitDsmlTail() now holds
+	// an unclosed opener back until the delta that completes it arrives.
+	it("never orphans a fragment when the tag is split at any offset", async () => {
+		const whole = `Still working. ${DSML_BLOCK}Now done.`;
+		for (let index = 1; index < whole.length; index++) {
+			const message = await run(
+				chunk({ reasoning_content: whole.slice(0, index) }),
+				chunk({ reasoning_content: whole.slice(index) }),
+				chunk({}, "stop"),
+			);
+			const thinking = thinkingOf(message);
+			const where = `split at ${index}`;
+			expect(thinking, where).not.toContain(FW_BAR);
+			expect(thinking, where).not.toContain("\uFF1C");
+			expect(thinking, where).toContain("Still working.");
+			expect(thinking, where).toContain("Now done.");
+		}
+	});
+
+	it("never orphans a fragment when the tag streams one character per delta", async () => {
+		const whole = `Thinking. ${DSML_GLUED}Answer follows.`;
+		const message = await run(...[...whole].map((char) => chunk({ reasoning_content: char })), chunk({}, "stop"));
+		const thinking = thinkingOf(message);
+		expect(thinking).not.toContain(FW_BAR);
+		expect(thinking).toContain("Thinking.");
+		expect(thinking).toContain("Answer follows.");
 	});
 
 	it("downgrades a phantom toolUse to stop instead of hanging", async () => {

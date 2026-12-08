@@ -227,6 +227,31 @@ function stripDsmlMarkup(text: string): string {
 	return text.replace(DSML_TAG_RE, "");
 }
 
+/** U+FF5C FULLWIDTH VERTICAL LINE -- the DSML anchor. */
+const DSML_BAR = "\uFF5C";
+
+/**
+ * Split off a trailing, still-unclosed DSML opener so a tag that spans deltas is
+ * never half-stripped. Stripping each delta independently can consume the closing
+ * half of a tag and orphan the opening fragment, which the block-level pass cannot
+ * match either. Callers prepend `held` to the next delta; whatever is still held at
+ * end of stream is by definition truncated markup and is discarded.
+ */
+function splitDsmlTail(text: string): { body: string; held: string } {
+	const lastBar = text.lastIndexOf(DSML_BAR);
+	if (lastBar === -1) return { body: text, held: "" };
+	const lastClose = Math.max(text.lastIndexOf(">"), text.lastIndexOf("\uFF1E"));
+	if (lastClose > lastBar) return { body: text, held: "" };
+	// Prefer the '<' that opened this tag; with `held` prepended it is always present.
+	const lastLt = Math.max(text.lastIndexOf("<"), text.lastIndexOf("\uFF1C"));
+	let start = lastLt !== -1 && lastBar - lastLt <= 40 ? lastLt : lastBar;
+	// Walk back over the opener's own characters. The glued form has no '<', so this must
+	// also cross "DSML" and any bar runs to reach the true start of the fragment.
+	while (start > 0 && /[<\uFF1C\uFF5CA-Za-z_0-9]/.test(text[start - 1] as string)) start--;
+	if (text.length - start > 512) return { body: text, held: "" }; // never buffer unboundedly
+	return { body: text.slice(0, start), held: text.slice(start) };
+}
+
 /**
  * Normalize provider stream text before it reaches the thinking pane or the
  * visible answer. Some endpoints emit the harness's own section keywords in
@@ -363,6 +388,9 @@ export const stream: StreamFunction<"openai-completions", OpenAICompletionsOptio
 			// are OpenRouter-only. Kept across chunks so a trailing chunk that repeats finish_reason without it
 			// does not drop it.
 			let nativeFinishReason: string | undefined;
+			// DSML fragments held back until the delta that completes the tag arrives.
+			let heldThinking = "";
+			let heldText = "";
 			const toolCallBlocksByIndex = new Map<number, ToolCall>();
 			const toolCallBlocksById = new Map<string, ToolCall>();
 			const toolCallStates = new Map<ToolCall, ToolCallState>();
@@ -580,7 +608,9 @@ export const stream: StreamFunction<"openai-completions", OpenAICompletionsOptio
 					if (foundReasoningField) {
 						const rawDelta = deltaFields[foundReasoningField];
 						if (typeof rawDelta === "string" && rawDelta.length > 0) {
-							const delta = translateModelOutput(rawDelta);
+							const split = splitDsmlTail(heldThinking + rawDelta);
+							heldThinking = split.held;
+							const delta = translateModelOutput(split.body);
 							const thinkingSignature =
 								model.provider === "opencode-go" && foundReasoningField === "reasoning"
 									? "reasoning_content"
@@ -620,7 +650,9 @@ export const stream: StreamFunction<"openai-completions", OpenAICompletionsOptio
 						choice.delta.content.length > 0
 					) {
 						const block = ensureTextBlock();
-						const content = translateModelOutput(choice.delta.content);
+						const split = splitDsmlTail(heldText + choice.delta.content);
+						heldText = split.held;
+						const content = translateModelOutput(split.body);
 						block.text += content;
 						stream.push({
 							type: "text_delta",
