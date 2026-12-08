@@ -1,3 +1,4 @@
+import { appendFileSync } from "node:fs";
 import OpenAI from "openai";
 import type {
 	ChatCompletionAssistantMessageParam,
@@ -541,6 +542,32 @@ export const stream: StreamFunction<"openai-completions", OpenAICompletionsOptio
 					// Use the first non-empty reasoning field to avoid duplication
 					// (e.g., chutes.ai returns both reasoning_content and reasoning with same content)
 					const deltaFields = choice.delta as Record<string, unknown>;
+					// Patch: log raw deltas when PI_DEBUG_DELTAS names a file. Used to diagnose
+					// provider stream problems (e.g. NetMind DSML leakage). Deliberately placed
+					// upstream of the normalization above, so it shows what the provider sent.
+					if (typeof process !== "undefined" && process.env.PI_DEBUG_DELTAS) {
+						const reasoning = OPENAI_COMPLETIONS_REASONING_FIELDS.map((field) => deltaFields[field]).filter(
+							(value): value is string => typeof value === "string" && value.length > 0,
+						);
+						const toolCalls = Array.isArray(deltaFields.tool_calls)
+							? (deltaFields.tool_calls as StreamingToolCallDelta[]).map((tc) => ({
+									i: tc.index,
+									id: tc.id,
+									n: tc.function?.name ?? tc.custom?.name,
+									a: tc.function?.arguments ?? tc.custom?.input,
+								}))
+							: null;
+						const content = typeof deltaFields.content === "string" ? deltaFields.content : "";
+						const reasoningText = reasoning.join("|");
+						if (content || reasoningText || toolCalls) {
+							const entry = `${JSON.stringify({ t: Date.now(), c: content, r: reasoningText, tc: toolCalls })}\n`;
+							try {
+								appendFileSync(process.env.PI_DEBUG_DELTAS, entry);
+							} catch {
+								// Diagnostic logging must never break a stream.
+							}
+						}
+					}
 					let foundReasoningField: OpenAICompletionsReasoningField | null = null;
 					for (const field of OPENAI_COMPLETIONS_REASONING_FIELDS) {
 						const value = deltaFields[field];
