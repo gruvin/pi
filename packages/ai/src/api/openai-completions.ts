@@ -211,7 +211,20 @@ function resolveCacheRetention(cacheRetention?: CacheRetention, env?: ProviderEn
 }
 
 // ── Patch: provider output normalization (NetMind/DeepSeek) ──────────────────
-// Ported from ~/.pi/patches/translate-chinese-keywords.sh (dist patch, 0.84.1).
+// Ported from ~/.pi/patches/translate-chinese-keywords.sh and
+// strip-dsml-markup.sh (dist patches, 0.84.1).
+
+// U+FF5C (｜) never appears in real prose, so it is a safe anchor. Matches single
+// or double fullwidth bars, an optional "DSML", an optional slash on either
+// side, ASCII or fullwidth angle brackets, and ANY tag name (so new DeepSeek
+// tags keep working).
+const DSML_TAG_RE = /[<＜]?\/?｜+(?:DSML)?｜*[A-Za-z_][A-Za-z0-9_]*[^>＞]*[>＞]/g;
+
+/** Strip DeepSeek's native tool-call delimiter from streamed text. */
+function stripDsmlMarkup(text: string): string {
+	if (!text) return text;
+	return text.replace(DSML_TAG_RE, "");
+}
 
 /**
  * Normalize provider stream text before it reaches the thinking pane or the
@@ -221,13 +234,14 @@ function resolveCacheRetention(cacheRetention?: CacheRetention, env?: ProviderEn
  */
 function translateModelOutput(text: string): string {
 	if (!text) return text;
-	return text
+	const normalized = text
 		.replace(/响应/g, "response")
 		.replace(/思考/g, "thinking")
 		.replace(/工具调用/g, "tool_calls")
 		.replace(/^response(?=[^\s\n\r])/gm, "response\n")
 		.replace(/^thinking(?=[^\s\n\r])/gm, "thinking\n")
 		.replace(/^tool_calls(?=[^\s\n\r])/gm, "tool_calls\n");
+	return stripDsmlMarkup(normalized);
 }
 
 export const stream: StreamFunction<"openai-completions", OpenAICompletionsOptions> = (
@@ -622,6 +636,15 @@ export const stream: StreamFunction<"openai-completions", OpenAICompletionsOptio
 				}
 			}
 
+			// Patch: strip DSML from every block. The marker streams token by token, so
+			// only the accumulated block text is reliably complete.
+			for (const block of blocks) {
+				if (block.type === "thinking" && block.thinking) {
+					block.thinking = stripDsmlMarkup(block.thinking);
+				} else if (block.type === "text" && block.text) {
+					block.text = stripDsmlMarkup(block.text);
+				}
+			}
 			// Patch: split thinking blocks that carry a response marker. NetMind proxying
 			// DeepSeek sometimes returns the whole turn in reasoning_content, delimiting
 			// the visible answer with thinking/response markers. Without this the answer
@@ -658,6 +681,16 @@ export const stream: StreamFunction<"openai-completions", OpenAICompletionsOptio
 			}
 			if (!hasFinishReason && !compat.supportsFinishReason) {
 				output.stopReason = output.content.some((block) => block.type === "toolCall") ? "toolUse" : "stop";
+			}
+			// Patch: if the provider reported a tool call but no real toolCall block
+			// arrived, the "call" was phantom DSML -- DeepSeek emits the markup and stops,
+			// awaiting a tool result that never comes. Downgrade to "stop" so the harness
+			// does not hang waiting for a tool that never ran.
+			if (
+				output.stopReason === "toolUse" &&
+				!output.content.some((block) => block.type === "toolCall" && block.name)
+			) {
+				output.stopReason = "stop";
 			}
 			if (nativeFinishReason) {
 				flagOpenRouterEmptyStop(output, nativeFinishReason);
