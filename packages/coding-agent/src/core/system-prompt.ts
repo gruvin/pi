@@ -160,8 +160,7 @@ export function buildSystemPromptSections(input: BuildSystemPromptOptions): Syst
 		promptSections.tools = `${tools}\n\nAdditional tools may be available.`;
 		promptSections.rules = buildRules(declaredTools, toolGuidelines, promptGuidelines);
 		// Patch: keep DeepSeek-style models from emitting literal section markers
-		// ("thinking" / "response") into visible text. Ported from
-		// ~/.pi/patches/system-prompt-output-format.sh (dist patch, 0.84.1).
+		// ("thinking" / "response") into visible text.
 		promptSections.output_format = `## Output Format
 
 Your reasoning (thinking) and your final answer are separated automatically
