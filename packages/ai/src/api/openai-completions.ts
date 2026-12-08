@@ -210,6 +210,26 @@ function resolveCacheRetention(cacheRetention?: CacheRetention, env?: ProviderEn
 	return "short";
 }
 
+// ── Patch: provider output normalization (NetMind/DeepSeek) ──────────────────
+// Ported from ~/.pi/patches/translate-chinese-keywords.sh (dist patch, 0.84.1).
+
+/**
+ * Normalize provider stream text before it reaches the thinking pane or the
+ * visible answer. Some endpoints emit the harness's own section keywords in
+ * Chinese, and glue the keyword to the following text with no newline, which
+ * defeats the response-marker split below.
+ */
+function translateModelOutput(text: string): string {
+	if (!text) return text;
+	return text
+		.replace(/响应/g, "response")
+		.replace(/思考/g, "thinking")
+		.replace(/工具调用/g, "tool_calls")
+		.replace(/^response(?=[^\s\n\r])/gm, "response\n")
+		.replace(/^thinking(?=[^\s\n\r])/gm, "thinking\n")
+		.replace(/^tool_calls(?=[^\s\n\r])/gm, "tool_calls\n");
+}
+
 export const stream: StreamFunction<"openai-completions", OpenAICompletionsOptions> = (
 	model: Model<"openai-completions">,
 	context: TranscriptContext,
@@ -517,8 +537,9 @@ export const stream: StreamFunction<"openai-completions", OpenAICompletionsOptio
 					}
 
 					if (foundReasoningField) {
-						const delta = deltaFields[foundReasoningField];
-						if (typeof delta === "string" && delta.length > 0) {
+						const rawDelta = deltaFields[foundReasoningField];
+						if (typeof rawDelta === "string" && rawDelta.length > 0) {
+							const delta = translateModelOutput(rawDelta);
 							const thinkingSignature =
 								model.provider === "opencode-go" && foundReasoningField === "reasoning"
 									? "reasoning_content"
@@ -558,11 +579,12 @@ export const stream: StreamFunction<"openai-completions", OpenAICompletionsOptio
 						choice.delta.content.length > 0
 					) {
 						const block = ensureTextBlock();
-						block.text += choice.delta.content;
+						const content = translateModelOutput(choice.delta.content);
+						block.text += content;
 						stream.push({
 							type: "text_delta",
 							contentIndex: getContentIndex(block),
-							delta: choice.delta.content,
+							delta: content,
 							partial: output,
 						});
 					}
@@ -600,6 +622,30 @@ export const stream: StreamFunction<"openai-completions", OpenAICompletionsOptio
 				}
 			}
 
+			// Patch: split thinking blocks that carry a response marker. NetMind proxying
+			// DeepSeek sometimes returns the whole turn in reasoning_content, delimiting
+			// the visible answer with thinking/response markers. Without this the answer
+			// stays trapped inside a hidden thinking block.
+			for (const block of blocks) {
+				if (block.type !== "thinking" || !block.thinking) continue;
+				const splitRe = /(?:^|\n)\s*(?:response|响应)(?:\s*:?\s*)(?=\n|\S)/g;
+				let lastSplitIdx = -1;
+				for (const match of block.thinking.matchAll(splitRe)) {
+					lastSplitIdx = (match.index ?? 0) + match[0].length;
+				}
+				if (lastSplitIdx <= 0) continue;
+				const visibleText = block.thinking.slice(lastSplitIdx).trim();
+				block.thinking = block.thinking.slice(0, lastSplitIdx).trim();
+				if (!visibleText) continue;
+				const textBlock = ensureTextBlock();
+				textBlock.text += visibleText;
+				stream.push({
+					type: "text_delta",
+					contentIndex: getContentIndex(textBlock),
+					delta: visibleText,
+					partial: output,
+				});
+			}
 			for (const block of blocks) {
 				finishBlock(block);
 			}
