@@ -326,6 +326,11 @@ export function getSelfUpdateCommand(
 	npmCommand?: string[],
 	updatePackageTarget: SelfUpdatePackageTarget = packageName,
 ): SelfUpdateCommand | undefined {
+	// Patch: this build is a locally-built fork (packages built from a git tag with
+	// local patches), not a registry install. A self-update would silently replace it
+	// with the published package and drop every patch. Always report unavailable.
+	// Restore upstream's detection below to re-enable self-update.
+	if (process.env.PI_ALLOW_SELF_UPDATE !== "1") return undefined;
 	const method = detectInstallMethod();
 	const command = getSelfUpdateCommandForMethod(method, packageName, updatePackageTarget, npmCommand);
 	if (!command || !isManagedByGlobalPackageManager(method, packageName, npmCommand) || !isSelfUpdatePathWritable()) {
