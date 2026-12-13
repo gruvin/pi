@@ -369,14 +369,13 @@ export function formatSkillsForPrompt(skills: Skill[], fileReadTool: "read" | "b
 	}
 
 	const lines = [
-		"\n\nThe following skills provide specialized instructions for specific tasks.",
-		fileReadTool === "read"
-			? "Use the read tool to load a skill's file when the task matches its description."
-			: fileReadTool === "bash"
-				? "Use bash to load a skill's file when the task matches its description."
-				: "Load a skill's file when the task matches its description.",
-		"Resolve relative paths against the skill's directory (parent of SKILL.md). Use absolute paths in tool calls.",
 		"",
+		fileReadTool === "read"
+			? "Skills: read a skill's SKILL.md with `read` when a task matches its description."
+			: fileReadTool === "bash"
+				? "Skills: read a skill's SKILL.md with bash when a task matches its description."
+				: "Skills: load a skill's SKILL.md when a task matches its description.",
+		"Paths in a skill resolve against its own directory; pass absolute paths to tools.",
 		"<available_skills>",
 	];
 
