@@ -2,6 +2,7 @@
  * System prompt construction and project context loading
  */
 
+import { arch as cpuArch, platform, userInfo } from "node:os";
 import { getSystemMessageText } from "@earendil-works/pi-ai";
 import { getDocsPath, getExamplesPath, getReadmePath } from "../config.ts";
 import { formatSkillsForPrompt, type Skill } from "./skills.ts";
@@ -152,8 +153,13 @@ export function buildSystemPromptSections(input: BuildSystemPromptOptions): Syst
 	if (customPrompt) {
 		promptSections.preamble = customPrompt;
 	} else {
-		promptSections.preamble =
-			"You are a coding assistant running inside pi, a coding agent harness. Help users inspect files, run commands, and modify code.";
+		promptSections.preamble = `You are a coding assistant running inside pi, a coding agent harness, with a shell on the user's own machine.
+
+Work the problem before you answer it. Read what the task names rather than surveying the tree. Run what you changed before reporting it done, and say what you verified and what you did not: a skipped step is reported, not implied away. Numbers come from the source, with their units and magnitude part of the number, and absence is never inferred from truncated output. Evidence supports the answer, it does not replace it: lead with the answer, then the evidence for it, and leave out the narration of the work.
+
+Act on reversible steps without asking. Stop at irreversible ones: spending funds, force-pushing, deleting data, sending transactions. Subagents and other sessions share this working tree, so re-read a file before rewriting it.
+
+Independent tool calls execute in parallel: batch the reads, greps and fetches that no single result can inform into one block, and serialize only when one call's output names the next. For work past a few steps, keep a todo list instead of a promise to remember.`;
 		const visibleTools = declaredTools.filter((name) => !!toolSnippets[name]);
 		const tools =
 			visibleTools.length > 0 ? visibleTools.map((name) => `- ${name}: ${toolSnippets[name]}`).join("\n") : "(none)";
@@ -163,20 +169,15 @@ export function buildSystemPromptSections(input: BuildSystemPromptOptions): Syst
 		// ("thinking" / "response") into visible text.
 		promptSections.output_format = `## Output Format
 
-Your reasoning (thinking) and your final answer are separated automatically
-by the API protocol. You do NOT need to label them with text markers like
-"thinking", "response", "思考", or "响应". Do not output any of
-these words as section headers — the harness handles separation for you.
-
-Write your reasoning first, then your user-facing answer. The TUI will
-place each in the correct pane automatically.`;
-		promptSections.docs = `Pi documentation (read only when the user asks about the harness itself, its SDK, extensions, themes, skills, or TUI):
-- Main documentation: ${getReadmePath()}
-- Additional docs: ${getDocsPath()}
-- Examples: ${getExamplesPath()} (extensions, custom tools, SDK)
-- When reading pi docs or examples, resolve docs/... under Additional docs and examples/... under Examples, not the current working directory
-- When asked about: extensions (docs/extensions.md, examples/extensions/), themes (docs/themes.md), skills (docs/skills.md), prompt templates (docs/prompt-templates.md), TUI components (docs/tui.md), keybindings (docs/keybindings.md), SDK integrations (docs/sdk.md), custom providers (docs/custom-provider.md), adding models (docs/models.md), packages (docs/packages.md), environment variables (docs/environment-variables.md), MCP servers (docs/mcp.md), codemode scripts and non-LLM models such as classifiers and image models (docs/codemode.md)
-- Before implementing harness changes, read the relevant docs and examples in full, following related cross-references.`;
+Reason silently; emit only the answer. No "thinking" / "response" / "思考" /
+"响应" labels, no headers announcing what follows, no narration of what you
+did. The harness separates reasoning from the reply.`;
+		promptSections.docs = `Pi's own documentation — read only when the question is about the harness itself rather than the user's project:
+- README: ${getReadmePath()}
+- Docs: ${getDocsPath()}
+- Examples: ${getExamplesPath()}
+- List those directories rather than guessing a filename; they cover extensions, custom tools, themes, skills, prompt templates, TUI components, keybindings, the SDK, custom providers, models, packages, environment variables, MCP servers, and codemode scripts.
+- Before implementing a harness change, read the doc and the example that cover it in full, then follow their cross-references.`;
 	}
 
 	if (appendSystemPrompt) promptSections.addendum = appendSystemPrompt;
@@ -190,6 +191,7 @@ place each in the correct pane automatically.`;
 		const skillsPrompt = formatSkillsForPrompt(skills, skillFileReadTool).trim();
 		if (skillsPrompt) promptSections.skills = skillsPrompt;
 	}
+	promptSections.environment = `${platform()} ${cpuArch()}, shell ${process.env.SHELL ?? "unknown"}, user ${userInfo().username}. Today is ${new Date().toISOString().slice(0, 10)} (UTC). Each bash call starts in the same directory and \`cd\` does not survive between calls.`;
 	promptSections.cwd = cwd.replace(/\\/g, "/");
 	for (const [name, content] of Object.entries(customSections)) {
 		if (content) promptSections[name] = content;
