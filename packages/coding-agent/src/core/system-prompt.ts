@@ -69,6 +69,12 @@ export type NormalizedBuildSystemPromptOptions = BuildSystemPromptOptions & {
 export type SystemPromptSections = Record<string, string>;
 
 const SYSTEM_PROMPT_SECTION_NAME = /^[a-z][a-z0-9_-]*$/;
+
+/**
+ * The date this process started, so a session that runs past midnight keeps one
+ * notion of "today" instead of re-patching the section on the turn after.
+ */
+const SESSION_START_DATE = new Date().toISOString().slice(0, 10);
 /** Normalize prompt input into the mutable, collection-complete shape exposed to extensions. */
 export function normalizeBuildSystemPromptOptions(input: BuildSystemPromptOptions): NormalizedBuildSystemPromptOptions {
 	return {
@@ -212,7 +218,9 @@ did. The harness separates reasoning from the reply.`;
 	}
 	// Some models (Qwen4) reason far less on agent turns when the prompt does not name them.
 	if (model) promptSections.model = renderModel(model);
-	promptSections.environment = `${platform()} ${cpuArch()}, shell ${process.env.SHELL ?? "unknown"}, user ${userInfo().username}. Today is ${new Date().toISOString().slice(0, 10)} (UTC). Each bash call starts in the same directory and \`cd\` does not survive between calls.`;
+	// Read at runtime, never baked in: one wrapper and one prompt serve every machine
+	// (darwin arm64 and darwin x64 alike), and the date belongs to the session that started.
+	promptSections.environment = `${platform()} ${cpuArch()}, shell ${process.env.SHELL ?? "unknown"}, user ${userInfo().username}. Today is ${SESSION_START_DATE} (UTC). Each bash call starts in the same directory and \`cd\` does not survive between calls.`;
 	promptSections.cwd = cwd.replace(/\\/g, "/");
 	for (const [name, content] of Object.entries(customSections)) {
 		if (content) promptSections[name] = content;
